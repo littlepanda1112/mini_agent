@@ -1,1 +1,0 @@
-"""SQLite persistence adapter placeholder."""
