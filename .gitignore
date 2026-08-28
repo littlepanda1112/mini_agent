@@ -11,4 +11,5 @@ agent.db
 *.jsonl
 .env
 
-docs/
+docs/*
+
