@@ -17,6 +17,10 @@ class ToolError(AgentError):
     """A tool could not be found, validated, or executed."""
 
 
+class ToolUnavailableError(ToolError):
+    """A tool cannot run until its external service configuration is fixed."""
+
+
 class ToolRegistrationError(AgentError, ValueError):
     """A tool conflicts with an existing registration."""
 

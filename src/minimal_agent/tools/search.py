@@ -7,7 +7,7 @@ import os
 import httpx
 from dotenv import load_dotenv
 
-from minimal_agent.errors import ToolError, ToolRegistrationError
+from minimal_agent.errors import ToolError, ToolUnavailableError
 from minimal_agent.models import ToolResult
 from minimal_agent.tools.base import ToolContext, ToolDefinition
 
@@ -82,11 +82,19 @@ def bocha_search(query: str, *, api_key: str) -> list[dict[str, str]]:
             },
             timeout=_REQUEST_TIMEOUT_SECONDS,
         )
+        if response.status_code in {401, 403}:
+            raise ToolUnavailableError(
+                "search service unavailable: invalid Bocha API key"
+            )
         response.raise_for_status()
         payload = response.json()
     except (httpx.HTTPError, ValueError) as error:
         raise ToolError("Bocha search request failed") from error
 
+    if str(payload.get("code")) in {"401", "403"}:
+        raise ToolUnavailableError(
+            "search service unavailable: invalid Bocha API key"
+        )
     if payload.get("code") not in (None, 200):
         raise ToolError("Bocha search request failed")
 
@@ -109,14 +117,17 @@ def bocha_search_definition(
     api_key: str,
 ) -> ToolDefinition:
     """Build a search tool backed by Bocha Web Search."""
-    if not api_key.strip():
-        raise ToolRegistrationError("Bocha API key must not be empty")
-
     def handler(
         arguments: dict[str, object], _context: ToolContext
     ) -> ToolResult:
+        if not api_key.strip():
+            raise ToolUnavailableError(
+                "search service unavailable: BOCHA_API_KEY is not configured"
+            )
         try:
             results = bocha_search(str(arguments["query"]), api_key=api_key)
+        except ToolUnavailableError:
+            raise
         except ToolError as error:
             # Provider failures are data for the model, not uncaught Runtime errors.
             return ToolResult(name="search", ok=False, error=str(error))

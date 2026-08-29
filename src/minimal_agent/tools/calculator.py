@@ -78,8 +78,8 @@ def _calculator_handler(
 
 
 
-# if __name__ == "__main__":
-#     parser = argparse.ArgumentParser(description="Safely evaluate basic arithmetic.")
-#     parser.add_argument("expression", help="Arithmetic expression to evaluate")
-#     arguments = parser.parse_args()
-#     print(calculate(arguments.expression))
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Safely evaluate basic arithmetic.")
+    parser.add_argument("expression", help="Arithmetic expression to evaluate")
+    arguments = parser.parse_args()
+    print(calculate(arguments.expression))

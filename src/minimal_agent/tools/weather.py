@@ -8,7 +8,7 @@ from typing import Any
 import httpx
 from dotenv import load_dotenv
 
-from minimal_agent.errors import ToolError, ToolRegistrationError
+from minimal_agent.errors import ToolError, ToolUnavailableError
 from minimal_agent.models import ToolResult
 from minimal_agent.tools.base import ToolContext, ToolDefinition
 
@@ -72,12 +72,23 @@ def get_weather_from_amap(city: str, *, api_key: str) -> dict[str, Any] | None:
 def _amap_get(url: str, params: dict[str, str]) -> dict[str, Any]:
     try:
         response = httpx.get(url, params=params, timeout=_REQUEST_TIMEOUT_SECONDS)
+        if response.status_code in {401, 403}:
+            raise ToolUnavailableError(
+                "weather service unavailable: invalid AMap API key"
+            )
         response.raise_for_status()
         payload = response.json()
     except (httpx.HTTPError, ValueError) as error:
         raise ToolError("AMap weather request failed") from error
     # 检查是否成功
     if payload.get("status") != "1":
+        if (
+            str(payload.get("infocode")) == "10001"
+            or payload.get("info") == "INVALID_USER_KEY"
+        ):
+            raise ToolUnavailableError(
+                "weather service unavailable: invalid AMap API key"
+            )
         raise ToolError("AMap weather request failed")
     return payload
 
@@ -92,15 +103,18 @@ def _parse_temperature(value: object) -> int | float | str:
 
 def amap_weather_definition(api_key: str) -> ToolDefinition:
     """Build a weather tool backed by AMap Web Service APIs."""
-    if not api_key.strip():
-        raise ToolRegistrationError("AMap API key must not be empty")
-
     def handler(
         arguments: dict[str, object], _context: ToolContext
     ) -> ToolResult:
+        if not api_key.strip():
+            raise ToolUnavailableError(
+                "weather service unavailable: AMAP_API_KEY is not configured"
+            )
         city = str(arguments["city"]).strip()
         try:
             weather = get_weather_from_amap(city, api_key=api_key)
+        except ToolUnavailableError:
+            raise
         except ToolError as error:
             return ToolResult(name="weather", ok=False, error=str(error))
         if weather is None:
@@ -119,17 +133,17 @@ def amap_weather_definition(api_key: str) -> ToolDefinition:
     )
 
 
-# if __name__ == "__main__":
-#     parser = argparse.ArgumentParser(description="Look up live weather with AMap.")
-#     parser.add_argument("city", help="City name to look up")
-#     arguments = parser.parse_args()
-#     load_dotenv()
-#     api_key = os.getenv("AMAP_API_KEY", "")
-#     if not api_key.strip():
-#         parser.error("AMAP_API_KEY must be set")
-#     print(
-#         json.dumps(
-#             get_weather_from_amap(arguments.city, api_key=api_key),
-#             ensure_ascii=False,
-#         )
-#     )
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Look up live weather with AMap.")
+    parser.add_argument("city", help="City name to look up")
+    arguments = parser.parse_args()
+    load_dotenv()
+    api_key = os.getenv("AMAP_API_KEY", "")
+    if not api_key.strip():
+        parser.error("AMAP_API_KEY must be set")
+    print(
+        json.dumps(
+            get_weather_from_amap(arguments.city, api_key=api_key),
+            ensure_ascii=False,
+        )
+    )

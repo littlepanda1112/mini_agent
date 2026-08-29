@@ -1,0 +1,103 @@
+"""Command-line entry point for the Qwen-backed AgentRuntime."""
+
+import argparse
+from collections.abc import Sequence
+import sys
+
+from minimal_agent.errors import AgentError
+from minimal_agent.llm import QwenLLM
+from minimal_agent.runtime import AgentRuntime
+from minimal_agent.storage import MemorySessionStore
+from minimal_agent.tools import create_default_registry
+from minimal_agent.tracing import MemoryTraceSink
+
+
+def create_runtime(*, max_steps: int = 8) -> AgentRuntime:
+    return AgentRuntime(
+        llm=QwenLLM.from_env(),
+        tools=create_default_registry(),
+        sessions=MemorySessionStore(),
+        trace=MemoryTraceSink(),
+        max_steps=max_steps,
+    )
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Run the minimal AgentRuntime with Qwen."
+    )
+    parser.add_argument(
+        "query",
+        nargs="*",
+        help="Question to ask. Omit it to enter interactive mode.",
+    )
+    parser.add_argument("--user-id", default="cli-user")
+    parser.add_argument("--session-id", default="cli-session")
+    parser.add_argument("--max-steps", type=_positive_int, default=8)
+    arguments = parser.parse_args(argv)
+
+    try:
+        runtime = create_runtime(max_steps=arguments.max_steps)
+    except (AgentError, ValueError) as error:
+        print(f"启动失败: {error}", file=sys.stderr)
+        return 1
+
+    query = " ".join(arguments.query).strip()
+    if query:
+        return _run_once(
+            runtime,
+            arguments.user_id,
+            arguments.session_id,
+            query,
+        )
+    return _run_interactively(
+        runtime,
+        arguments.user_id,
+        arguments.session_id,
+    )
+
+
+def _run_once(
+    runtime: AgentRuntime,
+    user_id: str,
+    session_id: str,
+    query: str,
+) -> int:
+    try:
+        runtime.run(user_id, session_id, query)
+    except (AgentError, ValueError) as error:
+        print(f"运行失败: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _run_interactively(
+    runtime: AgentRuntime,
+    user_id: str,
+    session_id: str,
+) -> int:
+    print("Minimal Agent 已启动。输入 exit 或 quit 退出。")
+    while True:
+        try:
+            query = input("\n你> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print("\n已退出。")
+            return 0
+
+        if query.lower() in {"exit", "quit"}:
+            print("已退出。")
+            return 0
+        if not query:
+            continue
+        _run_once(runtime, user_id, session_id, query)
+
+
+def _positive_int(raw_value: str) -> int:
+    value = int(raw_value)
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return value
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
