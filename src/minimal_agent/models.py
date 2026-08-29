@@ -43,8 +43,7 @@ class ToolCall:
 """
     一次工具执行结果
     name：工具名称
-    arguments：结构化参数
-    reasoning_summary：简要决策说明
+
 """
 @dataclass(frozen=True, slots=True)
 class ToolResult:
@@ -70,14 +69,18 @@ class FinalAnswer:
 """
 ModelDecision = ToolCall | FinalAnswer
 
-
+"""
+    Agent Runtime 最终返回给外部调用者的结果
+"""
 @dataclass(frozen=True, slots=True)
 class RunResult:
     run_id: str
     answer: str
     steps: int
 
-
+"""
+    一条运行追踪事件
+"""
 @dataclass(frozen=True, slots=True)
 class TraceEvent:
     run_id: str

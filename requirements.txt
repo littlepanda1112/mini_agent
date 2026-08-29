@@ -1,0 +1,5 @@
+jsonschema>=4.23,<5
+httpx>=0.27,<1
+openai>=1,<3
+python-dotenv>=1.0,<2
+pytest>=8.3,<10

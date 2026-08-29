@@ -41,7 +41,7 @@ class ToolRegistry:
             handler=definition.handler,
         )
 
-    # 返回
+    # 返回,只返回工具名称、描述和输入的schemas
     def schemas(self) -> list[dict[str, Any]]:
         return [
             {
@@ -51,6 +51,7 @@ class ToolRegistry:
             }
             for definition in self._definitions.values()
         ]
+        
     # 执行前参数校验
     def execute(
         self,
