@@ -1,16 +1,15 @@
+"""定义各模块之间交换的数据。"""
+
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Literal
 from uuid import uuid4
-"""
-    定义各模块交换的数据
-"""
 
-"""
-    一条会话消息的结构，消息类型只有这三种
-"""
+
 @dataclass(slots=True)
 class Message:
+    """一条会话消息，角色只能是 user、assistant 或 tool。"""
+
     role: Literal["user", "assistant", "tool"]
     content: str
     tool_name: str | None = None
@@ -26,13 +25,12 @@ class Message:
             raise TypeError("message content must be a string")
         if self.created_at.tzinfo is None:
             raise ValueError("message created_at must include a timezone")
-"""
-    一个会话窗口，userId和sessionId共同决定会话的身份
-    message：历史消息
-    summary：压缩后的历史摘要
-"""
+
+
 @dataclass(slots=True)
 class Session:
+    """由 user_id 和 session_id 共同标识的会话及其历史摘要。"""
+
     user_id: str
     session_id: str
     messages: list[Message] = field(default_factory=list)
@@ -58,25 +56,21 @@ class TodoItem:
             raise ValueError("todo status must be pending or completed")
         if self.created_at.tzinfo is None or self.updated_at.tzinfo is None:
             raise ValueError("todo timestamps must include a timezone")
-"""
-    模型决定调用工具
-    name：工具名称
-    arguments：结构化参数
-    reasoning_summary：简要决策说明
-"""
+
+
 @dataclass(frozen=True, slots=True)
 class ToolCall:
+    """模型调用工具的决定，包括工具名、结构化参数和决策摘要。"""
+
     name: str
     arguments: dict[str, Any]
     reasoning_summary: str = ""
 
-"""
-    一次工具执行结果
-    name：工具名称
 
-"""
 @dataclass(frozen=True, slots=True)
 class ToolResult:
+    """一次工具调用的统一执行结果。"""
+
     name: str
     ok: bool
     data: Any = None
@@ -86,33 +80,32 @@ class ToolResult:
         if not self.ok and (not isinstance(self.error, str) or not self.error):
             raise ValueError("failed tool result requires an error")
 
-"""
-    表示模型不再调用工具、直接给出最终回答
-"""
+
 @dataclass(frozen=True, slots=True)
 class FinalAnswer:
+    """模型不再调用工具，直接给出最终回答。"""
+
     answer: str
     reasoning_summary: str = ""
 
-"""
-    模型的输出严格控制为两类:调用工具或者给出最终答案。
-"""
+
+# 模型输出严格限制为工具调用或最终回答。
 ModelDecision = ToolCall | FinalAnswer
 
-"""
-    Agent Runtime 最终返回给外部调用者的结果
-"""
+
 @dataclass(frozen=True, slots=True)
 class RunResult:
+    """AgentRuntime 最终返回给调用者的结果。"""
+
     run_id: str
     answer: str
     steps: int
 
-"""
-    一条运行追踪事件
-"""
+
 @dataclass(frozen=True, slots=True)
 class TraceEvent:
+    """一次 Runtime 运行中产生的追踪事件。"""
+
     run_id: str
     event: str
     payload: dict[str, Any] = field(default_factory=dict)

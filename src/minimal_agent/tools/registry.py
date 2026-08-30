@@ -8,14 +8,14 @@ from minimal_agent.errors import ToolError, ToolRegistrationError
 from minimal_agent.models import ToolResult
 from minimal_agent.tools.base import ToolContext, ToolDefinition
 
-"""
-    工具的注册
-"""
+
 class ToolRegistry:
+    """负责工具注册、Schema 导出、参数校验和执行。"""
+
     def __init__(self) -> None:
         self._definitions: dict[str, ToolDefinition] = {}
 
-    # 定义工具名称不能为空，描述不能为空，handler必须可调用，schema必须合法
+    # 工具名称和描述不能为空，handler 必须可调用，Schema 必须合法。
     def register(self, definition: ToolDefinition) -> None:
         if not definition.name.strip():
             raise ToolRegistrationError("tool name must not be empty")
@@ -41,7 +41,7 @@ class ToolRegistry:
             handler=definition.handler,
         )
 
-    # 返回,只返回工具名称、描述和输入的schemas
+    # 只向模型暴露工具名称、描述和输入 Schema，不暴露 handler。
     def schemas(self) -> list[dict[str, Any]]:
         return [
             {
@@ -51,8 +51,8 @@ class ToolRegistry:
             }
             for definition in self._definitions.values()
         ]
-        
-    # 执行前参数校验
+
+    # 执行前先查找工具并校验参数。
     def execute(
         self,
         name: str,

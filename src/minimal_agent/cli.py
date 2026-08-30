@@ -12,7 +12,8 @@ from minimal_agent.storage import SQLiteStore
 from minimal_agent.tools import create_default_registry, todo_definitions
 from minimal_agent.tracing import JsonlTraceSink
 
-# 将模型，记忆，工具等进行组装
+
+# 将模型、记忆、工具和 Trace 以及最大步数组装成完整 Runtime。
 def create_runtime(*, max_steps: int = 8) -> AgentRuntime:
     data_directory = Path("data")
     store = SQLiteStore(data_directory / "minimal-agent.db")

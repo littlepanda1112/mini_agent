@@ -62,196 +62,175 @@ class AgentRuntime:
         *,
         on_answer_chunk: Callable[[str], None] | None = None,
     ) -> RunResult:
+        # step1 接收用户输入
         if not user_input.strip():
             raise ValueError("user_input must not be blank")
+        
 
-        # 每次运行都会随机生成一个run_id以便trace
+        # 每次运行都会随机生成一个 run_id，以便关联本次运行的 Trace。
+        # run_id标识一次完整运行
         run_id = str(uuid4())
-
-        with self._locks.acquire(
-            user_id,
-            session_id,
-            timeout=self._lock_timeout,
-        ):
-            return self._run_locked(
-                run_id,
-                user_id,
-                session_id,
-                user_input,
-                on_answer_chunk,
-            )
-
-    def _run_locked(
-        self,
-        run_id: str,
-        user_id: str,
-        session_id: str,
-        user_input: str,
-        on_answer_chunk: Callable[[str], None] | None,
-    ) -> RunResult:
         step = 0
-        try:
-            self._record(
-                run_id,
-                "run_started",
-                step=0,
-                user_id=user_id,
-                session_id=session_id,
-            )
-            session = self._sessions.load_or_create(user_id, session_id)
-            self._record(run_id, "session_loaded", step=0)
-            if self._context.compact_if_needed(session):
+
+        
+        # 获取session锁
+        # 同一个 (user_id, session_id) 串行运行。
+        # 不同 Session 可以并发运行。
+        # 默认最多等待 30 秒。
+        with self._locks.acquire(user_id, session_id, timeout=self._lock_timeout):
+            try:
+                # step2 加载并初始化消息
+                # 记录当前的事件
+                self._record(
+                    run_id,
+                    "run_started",
+                    step=0,
+                    user_id=user_id,
+                    session_id=session_id,
+                )
+                # 加载或者创建session
+                session = self._sessions.load_or_create(user_id, session_id)
+                self._record(run_id, "session_loaded", step=0)
+                # 如果需要压缩
+                if self._context.compact_if_needed(session):
+                    self._save_session(
+                        session,
+                        run_id,
+                        step=0,
+                        reason="context_compaction",
+                    )
+                    self._record(
+                        run_id,
+                        "context_compacted",
+                        step=0,
+                        summary_through_sequence=(
+                            session.summary_through_sequence
+                        ),
+                    )
+                session.messages.append(Message(role="user", content=user_input))
                 self._save_session(
                     session,
                     run_id,
                     step=0,
-                    reason="context_compaction",
+                    reason="user_message",
                 )
-                self._record(
-                    run_id,
-                    "context_compacted",
-                    step=0,
-                    summary_through_sequence=(
-                        session.summary_through_sequence
-                    ),
-                )
-            session.messages.append(Message(role="user", content=user_input))
-            self._save_session(
-                session,
-                run_id,
-                step=0,
-                reason="user_message",
-            )
-            print(f"\n>>> 用户输入\n{user_input}")
-            
-            request_protocol_correction = False
-            protocol_errors = 0
-
-            # 构建模型消息
-            for step in range(1, self._max_steps + 1):
-                step_label = {1: "第一次", 2: "第二次"}.get(step, f"第{step}次")
-                messages = self._context.build(session)
-                if request_protocol_correction:
-                    messages.append(
-                        {"role": "system", "content": PROTOCOL_CORRECTION}
-                    )
-                    print(f"\n>>> 正在进行{step_label}模型协议修正...")
-                elif session.messages[-1].role == "tool":
-                    print(f"\n>>> 正在进行{step_label}模型总结...")
-                else:
-                    print(f"\n>>> 正在进行{step_label}模型思考...")
-                # 第一次请求模型，有两部分内容：
-                # messages= System Prompt + 当前 Session 最近 20 条消息
-                # tool_definitions= 当前注册的所有工具 Schema
-                raw_output, answer_was_streamed = self._complete_model(
-                    messages,
-                    on_answer_chunk,
-                )
-
-                try:
-                    decision = parse_model_output(raw_output)
-                except ProtocolError:
-                    protocol_errors += 1
-                    if protocol_errors == 1:
-                        print("*** 模型输出不符合协议，准备进行一次修正 ***")
-                        request_protocol_correction = True
-                        continue
-                    raise
+                print(f"\n>>> 用户输入\n{user_input}")
 
                 request_protocol_correction = False
-                self._record_model_decision(run_id, step, decision)
+                protocol_errors = 0
 
-                if isinstance(decision, FinalAnswer):
-                    if on_answer_chunk is None:
-                        if step == 1:
-                            print(">>> 模型未调用工具，直接回复。")
-                        print(f"\n助手最终回复:\n{decision.answer}")
-                    elif not answer_was_streamed:
-                        on_answer_chunk(decision.answer)
-                    session.messages.append(
-                        Message(role="assistant", content=decision.answer)
+                # 构建模型消息并进入最多 max_steps 次的模型循环。
+                for step in range(1, self._max_steps + 1):
+                    step_label = {1: "第一次", 2: "第二次"}.get(
+                        step, f"第{step}次"
                     )
+                    messages = self._context.build(session)
+                    if request_protocol_correction:
+                        messages.append(
+                            {"role": "system", "content": PROTOCOL_CORRECTION}
+                        )
+                        print(f"\n>>> 正在进行{step_label}模型协议修正...")
+                    elif session.messages[-1].role == "tool":
+                        print(f"\n>>> 正在进行{step_label}模型总结...")
+                    else:
+                        print(f"\n>>> 正在进行{step_label}模型思考...")
+                    # 每次请求都会带上当前 Context 和已注册工具的 Schema。
+                    raw_output, answer_was_streamed = self._complete_model(
+                        messages,
+                        on_answer_chunk,
+                    )
+
+                    try:
+                        decision = parse_model_output(raw_output)
+                    except ProtocolError:
+                        protocol_errors += 1
+                        if protocol_errors == 1:
+                            print("*** 模型输出不符合协议，准备进行一次修正 ***")
+                            request_protocol_correction = True
+                            continue
+                        raise
+
+                    request_protocol_correction = False
+                    self._record_model_decision(run_id, step, decision)
+
+                    if isinstance(decision, FinalAnswer):
+                        if on_answer_chunk is None:
+                            if step == 1:
+                                print(">>> 模型未调用工具，直接回复。")
+                            print(f"\n助手最终回复:\n{decision.answer}")
+                        elif not answer_was_streamed:
+                            on_answer_chunk(decision.answer)
+                        return self._finish_run(
+                            session, run_id, step, decision.answer
+                        )
+
+                    print("*** 模型决定调用工具 ***")
+                    print(
+                        f"  -> 调用工具: [{decision.name}] 参数: "
+                        f"{json.dumps(decision.arguments, ensure_ascii=False)}"
+                    )
+                    self._record(
+                        run_id,
+                        "tool_started",
+                        step=step,
+                        tool_name=decision.name,
+                    )
+                    tool_result, tool_error = self._execute_tool(
+                        decision.name,
+                        decision.arguments,
+                        ToolContext(
+                            user_id=user_id,
+                            session_id=session_id,
+                            run_id=run_id,
+                            step=step,
+                        ),
+                    )
+                    tool_result_json = json.dumps(
+                        asdict(tool_result),
+                        ensure_ascii=False,
+                        default=str,
+                    )
+                    short_result = (
+                        f"{tool_result_json[:100]}..."
+                        if len(tool_result_json) > 100
+                        else tool_result_json
+                    )
+                    print(f"  <- 工具返回: {short_result}")
+                    session.messages.append(
+                        Message(
+                            role="tool",
+                            tool_name=decision.name,
+                            content=tool_result_json,
+                        )
+                    )
+
+                    if tool_result.ok:
+                        self._record(
+                            run_id,
+                            "tool_succeeded",
+                            step=step,
+                            tool_name=decision.name,
+                        )
+                    else:
+                        error_type = (
+                            type(tool_error).__name__
+                            if tool_error is not None
+                            else "ToolResult"
+                        )
+                        self._record(
+                            run_id,
+                            "tool_failed",
+                            step=step,
+                            tool_name=decision.name,
+                            error_type=error_type,
+                            error=tool_result.error,
+                        )
                     self._save_session(
                         session,
                         run_id,
                         step=step,
-                        reason="assistant_message",
+                        reason="tool_message",
                     )
-                    self._record(run_id, "run_finished", step=step)
-                    return RunResult(
-                        run_id=run_id,
-                        answer=decision.answer,
-                        steps=step,
-                    )
-
-                print("*** 模型决定调用工具 ***")
-                print(
-                    f"  -> 调用工具: [{decision.name}] 参数: "
-                    f"{json.dumps(decision.arguments, ensure_ascii=False)}"
-                )
-                self._record(
-                    run_id,
-                    "tool_started",
-                    step=step,
-                    tool_name=decision.name,
-                )
-                tool_result, tool_error = self._execute_tool(
-                    decision.name,
-                    decision.arguments,
-                    ToolContext(
-                        user_id=user_id,
-                        session_id=session_id,
-                        run_id=run_id,
-                        step=step,
-                    ),
-                )
-                tool_result_json = json.dumps(
-                    asdict(tool_result),
-                    ensure_ascii=False,
-                    default=str,
-                )
-                short_result = (
-                    f"{tool_result_json[:100]}..."
-                    if len(tool_result_json) > 100
-                    else tool_result_json
-                )
-                print(f"  <- 工具返回: {short_result}")
-                session.messages.append(
-                    Message(
-                        role="tool",
-                        tool_name=decision.name,
-                        content=tool_result_json,
-                    )
-                )
-
-                if tool_result.ok:
-                    self._record(
-                        run_id,
-                        "tool_succeeded",
-                        step=step,
-                        tool_name=decision.name,
-                    )
-                else:
-                    error_type = (
-                        type(tool_error).__name__
-                        if tool_error is not None
-                        else "ToolResult"
-                    )
-                    self._record(
-                        run_id,
-                        "tool_failed",
-                        step=step,
-                        tool_name=decision.name,
-                        error_type=error_type,
-                        error=tool_result.error,
-                    )
-                self._save_session(
-                    session,
-                    run_id,
-                    step=step,
-                    reason="tool_message",
-                )
-                if not tool_result.ok:
                     if isinstance(tool_error, ToolUnavailableError):
                         tool_label = {
                             "search": "搜索",
@@ -265,33 +244,43 @@ class AgentRuntime:
                             print(f"\n助手最终回复:\n{answer}")
                         else:
                             on_answer_chunk(answer)
-                        session.messages.append(
-                            Message(role="assistant", content=answer)
-                        )
-                        self._save_session(
-                            session,
-                            run_id,
-                            step=step,
-                            reason="assistant_message",
-                        )
-                        self._record(run_id, "run_finished", step=step)
-                        return RunResult(
-                            run_id=run_id,
-                            answer=answer,
-                            steps=step,
+                        return self._finish_run(
+                            session, run_id, step, answer
                         )
 
-            raise MaxStepsExceeded(
-                f"runtime exceeded the maximum of {self._max_steps} steps"
-            )
-        except (ModelError, ProtocolError, StorageError, MaxStepsExceeded) as error:
-            self._record(
-                run_id,
-                "run_failed",
-                step=step,
-                error_type=type(error).__name__,
-            )
-            raise
+                raise MaxStepsExceeded(
+                    f"runtime exceeded the maximum of {self._max_steps} steps"
+                )
+            except (
+                ModelError,
+                ProtocolError,
+                StorageError,
+                MaxStepsExceeded,
+            ) as error:
+                self._record(
+                    run_id,
+                    "run_failed",
+                    step=step,
+                    error_type=type(error).__name__,
+                )
+                raise
+
+    def _finish_run(
+        self,
+        session: Session,
+        run_id: str,
+        step: int,
+        answer: str,
+    ) -> RunResult:
+        session.messages.append(Message(role="assistant", content=answer))
+        self._save_session(
+            session,
+            run_id,
+            step=step,
+            reason="assistant_message",
+        )
+        self._record(run_id, "run_finished", step=step)
+        return RunResult(run_id=run_id, answer=answer, steps=step)
 
     def _complete_model(
         self,

@@ -11,38 +11,10 @@ from minimal_agent.errors import ToolError, ToolUnavailableError
 from minimal_agent.models import ToolResult
 from minimal_agent.tools.base import ToolContext, ToolDefinition
 
-load_dotenv()
+
 _BOCHA_SEARCH_URL = "https://api.bochaai.com/v1/web-search"
-# 单次请求最多10s
+# 单次请求最多 10 秒。
 _REQUEST_TIMEOUT_SECONDS = 10.0
-
-# search mock data
-# _SEARCH_INDEX: dict[str, tuple[dict[str, str], ...]] = {
-#     "python": (
-#         {
-#             "title": "Python 官方文档",
-#             "url": "https://docs.python.org/zh-cn/3/",
-#             "snippet": "Python 是一种通用编程语言，强调代码可读性。",
-#         },
-#     ),
-#     "agent": (
-#         {
-#             "title": "Agent 基础",
-#             "url": "https://example.test/agent",
-#             "snippet": (
-#                 "Agent 通过模型决策、工具执行和结果回填完成任务。"
-#             ),
-#         },
-#     ),
-#     "天气": (
-#         {
-#             "title": "天气查询说明",
-#             "url": "https://example.test/weather",
-#             "snippet": "天气信息可以按城市查询当前状况。",
-#         },
-#     ),
-# }
-
 _SEARCH_SCHEMA = {
     "type": "object",
     "properties": {
@@ -55,17 +27,6 @@ _SEARCH_SCHEMA = {
     "required": ["query"],
     "additionalProperties": False,
 }
-
-# search mock
-# def search(query: str) -> list[dict[str, str]]:
-#     """Return fixed results whose topic occurs in the normalized query."""
-#     normalized_query = query.strip().casefold()
-#     return [
-#         dict(result)
-#         for topic, results in _SEARCH_INDEX.items()
-#         if topic in normalized_query
-#         for result in results
-#     ]
 
 
 def bocha_search(query: str, *, api_key: str) -> list[dict[str, str]]:
@@ -110,9 +71,6 @@ def bocha_search(query: str, *, api_key: str) -> list[dict[str, str]]:
     ]
 
 
-# If the offline mock is restored, define its ToolDefinition independently here.
-
-
 def bocha_search_definition(
     api_key: str,
 ) -> ToolDefinition:
@@ -145,6 +103,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Search the web with Bocha.")
     parser.add_argument("query", help="Keyword or phrase to search for")
     arguments = parser.parse_args()
+    load_dotenv()
     api_key = os.getenv("BOCHA_API_KEY", "")
     if not api_key.strip():
         parser.error("BOCHA_API_KEY must be set")

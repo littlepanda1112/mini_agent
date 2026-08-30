@@ -30,10 +30,15 @@ class ContextManager:
     def __init__(
         self,
         *,
+        # 最多发送20条近期消息
         max_messages: int = 20,
+        # 压缩时至少保留最近8条原文
         keep_recent_messages: int | None = None,
+        # 上下文估算字符数上限
         max_context_chars: int = 16_000,
+        # 历史摘要上限
         max_summary_chars: int = 4_000,
+        # 单条摘要上限
         max_summary_item_chars: int = 240,
         system_prompt: str = SYSTEM_PROMPT,
     ) -> None:

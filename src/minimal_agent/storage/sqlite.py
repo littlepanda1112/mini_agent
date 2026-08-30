@@ -27,6 +27,7 @@ class SQLiteStore:
         now = _utc_now_text()
         try:
             with self._connect() as connection:
+                # 没有就创建session记录
                 connection.execute("BEGIN")
                 connection.execute(
                     """
@@ -36,6 +37,7 @@ class SQLiteStore:
                     """,
                     (user_id, session_id, now, now),
                 )
+                # 查询session和历史记录
                 session_row = connection.execute(
                     """
                     SELECT summary, summary_through_sequence, version
@@ -44,6 +46,7 @@ class SQLiteStore:
                     """,
                     (user_id, session_id),
                 ).fetchone()
+                # 查询所有消息
                 message_rows = connection.execute(
                     """
                     SELECT sequence, message_id, role, content, tool_name, created_at
@@ -59,6 +62,7 @@ class SQLiteStore:
         if session_row is None:
             raise StorageError("could not load session")
         try:
+            # 将数据库中的每条消息转为message
             messages = [
                 Message(
                     role=row["role"],

@@ -3,14 +3,11 @@
 from collections.abc import Iterator
 from typing import Any, Protocol, runtime_checkable
 
-"""
-所有模型 Adapter 都要接收：
-- messages：当前对话上下文。
-- tool_definitions：可用工具定义。
-"""
 
-# 之后接入模型不需要集成llm，只要有相同complete即可
+# 之后接入其他模型时，只需要实现相同的 complete 接口。
 class LLM(Protocol):
+    """接收当前消息和工具定义，返回一条完整模型决策。"""
+
     def complete(
         self,
         messages: list[dict[str, str]],
@@ -21,6 +18,8 @@ class LLM(Protocol):
 
 @runtime_checkable
 class StreamingLLM(Protocol):
+    """接收当前消息和工具定义，流式返回一条完整模型决策。"""
+
     def complete_stream(
         self,
         messages: list[dict[str, str]],

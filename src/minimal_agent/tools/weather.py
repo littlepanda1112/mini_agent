@@ -12,13 +12,9 @@ from minimal_agent.errors import ToolError, ToolUnavailableError
 from minimal_agent.models import ToolResult
 from minimal_agent.tools.base import ToolContext, ToolDefinition
 
-"""
-高德通过地理编码获得天气信息
-北京 → 110000
-上海 → 310000
-110000 → 北京市实时天气
-"""
 
+# 高德需要先把城市转换为 adcode，再使用 adcode 查询实时天气。
+# 例如：北京 → 110000 → 北京市实时天气。
 _AMAP_GEOCODE_URL = "https://restapi.amap.com/v3/geocode/geo"
 _AMAP_WEATHER_URL = "https://restapi.amap.com/v3/weather/weatherInfo"
 _REQUEST_TIMEOUT_SECONDS = 10.0
@@ -39,7 +35,7 @@ _WEATHER_SCHEMA = {
 def get_weather_from_amap(city: str, *, api_key: str) -> dict[str, Any] | None:
     """Resolve a city to an adcode, then query AMap live weather."""
     city = city.strip()
-    # 查询地理编码
+    # 查询地理编码。
     geocode = _amap_get(
         _AMAP_GEOCODE_URL,
         {"key": api_key, "address": city, "output": "JSON"},
@@ -47,7 +43,7 @@ def get_weather_from_amap(city: str, *, api_key: str) -> dict[str, Any] | None:
     geocodes = geocode.get("geocodes") or []
     if not geocodes or not geocodes[0].get("adcode"):
         return None
-    # 查询实时天气
+    # 查询实时天气。
     weather = _amap_get(
         _AMAP_WEATHER_URL,
         {
@@ -80,7 +76,7 @@ def _amap_get(url: str, params: dict[str, str]) -> dict[str, Any]:
         payload = response.json()
     except (httpx.HTTPError, ValueError) as error:
         raise ToolError("AMap weather request failed") from error
-    # 检查是否成功
+    # 检查高德业务状态，而不仅是 HTTP 状态。
     if payload.get("status") != "1":
         if (
             str(payload.get("infocode")) == "10001"
@@ -92,7 +88,8 @@ def _amap_get(url: str, params: dict[str, str]) -> dict[str, Any]:
         raise ToolError("AMap weather request failed")
     return payload
 
-# 温度格式转换
+
+# 将高德返回的温度字符串转换成适合输出的数值。
 def _parse_temperature(value: object) -> int | float | str:
     try:
         number = float(str(value))

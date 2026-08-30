@@ -1,10 +1,10 @@
+"""解析模型的 tool_call / final JSON 输出协议。"""
+
 import json
 from typing import Any
 
 from minimal_agent.errors import ProtocolError
 from minimal_agent.models import FinalAnswer, ModelDecision, ToolCall
-
-"""模型json输出协议"""
 
 
 def parse_model_output(raw_output: str | dict[str, Any]) -> ModelDecision:

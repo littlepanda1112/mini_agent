@@ -33,9 +33,7 @@ class QwenLLM:
         self._model = model
         self._client = client
 
-#   读取环境变量
-#   创建 OpenAI Client
-#   创建 QwenLLM
+    # 读取环境变量，创建 OpenAI Client，再组装 QwenLLM。
     @classmethod
     def from_env(cls) -> "QwenLLM":
         load_dotenv()
