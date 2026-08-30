@@ -106,7 +106,7 @@ class QwenLLM:
         if not received_content:
             raise ModelError("Qwen returned no content")
 
-
+# 把工具schema写入system_prompt,因为我这里不是使用原生function_call而是将工具定义转成了json
 def _prepare_messages(
     messages: list[dict[str, str]],
     tool_definitions: list[dict[str, Any]],

@@ -2,7 +2,6 @@ from dataclasses import asdict
 import json
 import re
 from collections.abc import Callable
-from typing import Any
 from uuid import uuid4
 
 from minimal_agent.context import ContextManager, PROTOCOL_CORRECTION
@@ -107,6 +106,7 @@ class AgentRuntime:
                             session.summary_through_sequence
                         ),
                     )
+                # 加入本轮用户消息
                 session.messages.append(Message(role="user", content=user_input))
                 self._save_session(
                     session,
@@ -119,11 +119,13 @@ class AgentRuntime:
                 request_protocol_correction = False
                 protocol_errors = 0
 
+                # step3 进入模型循环
                 # 构建模型消息并进入最多 max_steps 次的模型循环。
                 for step in range(1, self._max_steps + 1):
                     step_label = {1: "第一次", 2: "第二次"}.get(
                         step, f"第{step}次"
                     )
+                    # build中会将组装system prompt，摘要以及最近20条信息
                     messages = self._context.build(session)
                     if request_protocol_correction:
                         messages.append(
@@ -135,12 +137,10 @@ class AgentRuntime:
                     else:
                         print(f"\n>>> 正在进行{step_label}模型思考...")
                     # 每次请求都会带上当前 Context 和已注册工具的 Schema。
-                    raw_output, answer_was_streamed = self._complete_model(
-                        messages,
-                        on_answer_chunk,
-                    )
-
+                    raw_output, answer_was_streamed = self._request_model(messages, on_answer_chunk)
+                    
                     try:
+                        # 获得的输出还需要经过我们定义的output协议用规定的格式输出
                         decision = parse_model_output(raw_output)
                     except ProtocolError:
                         protocol_errors += 1
@@ -153,6 +153,7 @@ class AgentRuntime:
                     request_protocol_correction = False
                     self._record_model_decision(run_id, step, decision)
 
+                    # 模型如果判断为最终答案则直接返回
                     if isinstance(decision, FinalAnswer):
                         if on_answer_chunk is None:
                             if step == 1:
@@ -175,16 +176,32 @@ class AgentRuntime:
                         step=step,
                         tool_name=decision.name,
                     )
-                    tool_result, tool_error = self._execute_tool(
-                        decision.name,
-                        decision.arguments,
-                        ToolContext(
-                            user_id=user_id,
-                            session_id=session_id,
-                            run_id=run_id,
-                            step=step,
-                        ),
-                    )
+                    try:
+                        tool_result = self._tools.execute(
+                            decision.name,
+                            decision.arguments,
+                            ToolContext(
+                                user_id=user_id,
+                                session_id=session_id,
+                                run_id=run_id,
+                                step=step,
+                            ),
+                        )
+                        tool_error = None
+                    except ToolError as error:
+                        tool_result = ToolResult(
+                            name=decision.name,
+                            ok=False,
+                            error=str(error),
+                        )
+                        tool_error = error
+                    # 将toolResult转为json
+                    # 类似：{
+                    #       "name": "calculator",
+                    #       "ok": true,
+                    #       "data": 9,
+                    #       "error": null
+                    #       }
                     tool_result_json = json.dumps(
                         asdict(tool_result),
                         ensure_ascii=False,
@@ -196,6 +213,7 @@ class AgentRuntime:
                         else tool_result_json
                     )
                     print(f"  <- 工具返回: {short_result}")
+                    # 然后把这个消息加入session
                     session.messages.append(
                         Message(
                             role="tool",
@@ -203,7 +221,8 @@ class AgentRuntime:
                             content=tool_result_json,
                         )
                     )
-
+                    # 记录 tool_succeeded
+                    # 保存 Session
                     if tool_result.ok:
                         self._record(
                             run_id,
@@ -264,7 +283,8 @@ class AgentRuntime:
                     error_type=type(error).__name__,
                 )
                 raise
-
+    
+    # 追加 assistant 消息
     def _finish_run(
         self,
         session: Session,
@@ -272,6 +292,7 @@ class AgentRuntime:
         step: int,
         answer: str,
     ) -> RunResult:
+        # 保存 Session
         session.messages.append(Message(role="assistant", content=answer))
         self._save_session(
             session,
@@ -279,39 +300,34 @@ class AgentRuntime:
             step=step,
             reason="assistant_message",
         )
+        # 记录 run_finished
         self._record(run_id, "run_finished", step=step)
         return RunResult(run_id=run_id, answer=answer, steps=step)
 
-    def _complete_model(
+    def _request_model(
         self,
         messages: list[dict[str, str]],
         on_answer_chunk: Callable[[str], None] | None,
     ) -> tuple[str, bool]:
+        # 获取所有模型可以使用的注册过的工具
         tool_schemas = self._tools.schemas()
+        # 判断是否使用流式，两种情况不能流式输出
+        # 1、调用者没有传回调
+        # 2、当前模型adapter不指出流式
         if on_answer_chunk is None or not isinstance(self._llm, StreamingLLM):
+            # 传入工具和消息列表，一次性返回结果
             return self._llm.complete(messages, tool_schemas), False
 
+        # 创建解码器，因为模型流式返回的不是纯答案，而是json片段，不能把每个chunk都打印
+        # 这个解码器专门从json流中抽取answer字段
         decoder = _FinalAnswerStreamDecoder(on_answer_chunk)
+        # 虽然输出给用户的是部分片段，但系统需要把所有片段都保存
         chunks: list[str] = []
         for chunk in self._llm.complete_stream(messages, tool_schemas):
             chunks.append(chunk)
             decoder.feed(chunk)
+        # 返回拼接出来的raw_answer+解码器有没有实际输出答案
         return "".join(chunks), decoder.emitted
-
-    def _execute_tool(
-        self,
-        name: str,
-        arguments: dict[str, Any],
-        context: ToolContext,
-    ) -> tuple[ToolResult, ToolError | None]:
-        try:
-            result = self._tools.execute(name, arguments, context)
-        except ToolError as error:
-            return (
-                ToolResult(name=name, ok=False, error=str(error)),
-                error,
-            )
-        return result, None
 
     def _record_model_decision(
         self,

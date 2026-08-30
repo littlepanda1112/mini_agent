@@ -119,10 +119,11 @@ PYTHONPATH=src python -m minimal_agent.cli "查询杭州天气"
 minimal-agent
 ```
 
-输入 `exit` 或 `quit` 退出。默认会话标识为 `cli-user + cli-session`，重新启动后
-仍会从 SQLite 恢复这个会话。
+输入 `exit` 或 `quit` 退出。CLI 每次启动都会自动生成一个新的 `session_id`；同一
+交互窗口内的连续提问复用该 Session，不同窗口的消息和 Todo 默认相互隔离。
+需要在重新启动后继续指定会话时，请显式传入 `--session-id`。
 
-为不同用户或窗口指定独立会话：
+为需要后续恢复的会话显式指定标识：
 
 ```bash
 minimal-agent \
@@ -143,7 +144,7 @@ minimal-agent [-h] [--user-id USER_ID] [--session-id SESSION_ID]
 |---|---|---|
 | `query` | 无 | 本次问题；省略时进入交互模式 |
 | `--user-id` | `cli-user` | 用户标识 |
-| `--session-id` | `cli-session` | 会话标识 |
+| `--session-id` | 每次启动自动生成 | 会话标识；显式指定时可恢复已有会话 |
 | `--max-steps` | `8` | 单次运行的最大模型循环次数，最小为 1 |
 | `-h`, `--help` | - | 显示帮助 |
 

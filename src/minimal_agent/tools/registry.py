@@ -59,10 +59,11 @@ class ToolRegistry:
         arguments: dict[str, Any],
         context: ToolContext,
     ) -> ToolResult:
+        # 1. 根据 name 查找 ToolDefinition
         definition = self._definitions.get(name)
         if definition is None:
             raise ToolError(f"unknown tool: {name}")
-
+        # 2. 使用 input_schema 校验 arguments
         validator = validators.validator_for(definition.input_schema)(
             definition.input_schema
         )
@@ -75,12 +76,13 @@ class ToolRegistry:
             ) from error
 
         try:
+            # 3. 调用 handler(arguments, context)
             result = definition.handler(arguments, context)
         except ToolError:
             raise
         except Exception as error:
             raise ToolError(f"tool {name} failed: {error}") from error
-
+        # 4. 检查 handler 是否返回 ToolResult
         if not isinstance(result, ToolResult):
             raise ToolError(f"tool {name} returned an invalid result")
         return result

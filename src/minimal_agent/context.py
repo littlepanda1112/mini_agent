@@ -95,16 +95,20 @@ class ContextManager:
         # 把旧消息转成固定格式的摘要
         additions = [self._summarize(message) for message in candidates]
         existing = session.summary.strip()
+        # 合并已有的历史摘要
         if existing:
             summary = existing + "\n" + "\n".join(additions)
         else:
             summary = "[历史摘要]\n" + "\n".join(additions)
+        # 将将总摘要限制在4000字符以内
         session.summary = self._limit_summary(summary)
+        # 更新压缩进度
         session.summary_through_sequence = max(
             message.sequence or 0 for message in candidates
         )
         return True
 
+    # 返回给模型的上下文：system prompt+历史摘要（如果有）+ 最近未压缩的20条信息
     def build(self, session: Session) -> list[dict[str, str]]:
         messages = [{"role": "system", "content": self._system_prompt}]
         if session.summary:
@@ -144,6 +148,7 @@ class ContextManager:
                 next_sequence += 1
                 message.sequence = next_sequence
 
+    # 对于不同消息类型，进行不同格式化
     def _summarize(self, message: Message) -> str:
         content = self._safe_text(message.content)
         if message.role == "user":
@@ -168,7 +173,8 @@ class ContextManager:
                     )
                 )
         return f"- {label}：{content}"
-
+    
+    # 对于每条信息进行信息脱敏，清理格式，截断单条信息（最多保留240字符）
     def _safe_text(self, value: str) -> str:
         redacted = _SECRET_PATTERN.sub(r"\1=[REDACTED]", value)
         redacted = redacted.replace("Traceback (most recent call last):", "")

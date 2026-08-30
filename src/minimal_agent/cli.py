@@ -4,6 +4,7 @@ import argparse
 from collections.abc import Sequence
 from pathlib import Path
 import sys
+from uuid import uuid4
 
 from minimal_agent.errors import AgentError
 from minimal_agent.llm import QwenLLM
@@ -39,9 +40,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Question to ask. Omit it to enter interactive mode.",
     )
     parser.add_argument("--user-id", default="cli-user")
-    parser.add_argument("--session-id", default="cli-session")
+    parser.add_argument(
+        "--session-id",
+        help="Session ID. Omit it to create a new session for this CLI window.",
+    )
     parser.add_argument("--max-steps", type=_positive_int, default=8)
     arguments = parser.parse_args(argv)
+    session_id = arguments.session_id or f"cli-{uuid4().hex}"
 
     try:
         runtime = create_runtime(max_steps=arguments.max_steps)
@@ -54,13 +59,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _run_once(
             runtime,
             arguments.user_id,
-            arguments.session_id,
+            session_id,
             query,
         )
     return _run_interactively(
         runtime,
         arguments.user_id,
-        arguments.session_id,
+        session_id,
     )
 
 
