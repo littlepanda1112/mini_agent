@@ -63,11 +63,19 @@ def _run_once(
     session_id: str,
     query: str,
 ) -> int:
+    answer_stream = _AnswerStreamWriter()
     try:
-        runtime.run(user_id, session_id, query)
+        runtime.run(
+            user_id,
+            session_id,
+            query,
+            on_answer_chunk=answer_stream.write,
+        )
     except (AgentError, ValueError) as error:
+        answer_stream.finish()
         print(f"运行失败: {error}", file=sys.stderr)
         return 1
+    answer_stream.finish()
     return 0
 
 
@@ -97,6 +105,21 @@ def _positive_int(raw_value: str) -> int:
     if value < 1:
         raise argparse.ArgumentTypeError("must be at least 1")
     return value
+
+
+class _AnswerStreamWriter:
+    def __init__(self) -> None:
+        self._started = False
+
+    def write(self, chunk: str) -> None:
+        if not self._started:
+            print("\n助手最终回复:")
+            self._started = True
+        print(chunk, end="", flush=True)
+
+    def finish(self) -> None:
+        if self._started:
+            print()
 
 
 if __name__ == "__main__":

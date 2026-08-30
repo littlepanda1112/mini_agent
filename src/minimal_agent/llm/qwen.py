@@ -3,6 +3,7 @@
 from copy import deepcopy
 import json
 import os
+from collections.abc import Iterator
 from typing import Any
 
 from dotenv import load_dotenv
@@ -22,33 +23,38 @@ class QwenLLM:
 
     def __init__(
         self,
-        api_key: str,
+        client: Any,
         *,
         model: str = DEFAULT_QWEN_MODEL,
-        base_url: str = DEFAULT_DASHSCOPE_BASE_URL,
-        client: Any | None = None,
     ) -> None:
-        if not api_key.strip():
-            raise ModelError("DASHSCOPE_API_KEY must be set")
         if not model.strip():
             raise ValueError("model must not be blank")
-        if not base_url.strip():
-            raise ValueError("base_url must not be blank")
 
         self._model = model
-        self._client = client or OpenAI(api_key=api_key, base_url=base_url)
+        self._client = client
 
+#   读取环境变量
+#   创建 OpenAI Client
+#   创建 QwenLLM
     @classmethod
     def from_env(cls) -> "QwenLLM":
         load_dotenv()
-        return cls(
-            api_key=os.getenv("DASHSCOPE_API_KEY", ""),
-            model=os.getenv("QWEN_MODEL", DEFAULT_QWEN_MODEL),
-            base_url=os.getenv(
-                "DASHSCOPE_BASE_URL",
-                DEFAULT_DASHSCOPE_BASE_URL,
-            ),
+        api_key = os.getenv("DASHSCOPE_API_KEY", "")
+        model = os.getenv("QWEN_MODEL", DEFAULT_QWEN_MODEL)
+        base_url = os.getenv(
+            "DASHSCOPE_BASE_URL",
+            DEFAULT_DASHSCOPE_BASE_URL,
         )
+        if not api_key.strip():
+            raise ModelError("DASHSCOPE_API_KEY must be set")
+        if not base_url.strip():
+            raise ValueError("base_url must not be blank")
+
+        client = OpenAI(
+            api_key=api_key,
+            base_url=base_url,
+        )
+        return cls(client=client, model=model)
 
     def complete(
         self,
@@ -72,6 +78,35 @@ class QwenLLM:
         if not isinstance(content, str) or not content.strip():
             raise ModelError("Qwen returned no content")
         return content
+
+    def complete_stream(
+        self,
+        messages: list[dict[str, str]],
+        tool_definitions: list[dict[str, Any]],
+    ) -> Iterator[str]:
+        request_messages = _prepare_messages(messages, tool_definitions)
+        received_content = False
+        try:
+            completion = self._client.chat.completions.create(
+                model=self._model,
+                messages=request_messages,
+                response_format={"type": "json_object"},
+                temperature=0,
+                stream=True,
+            )
+            for chunk in completion:
+                if not chunk.choices:
+                    continue
+                content = chunk.choices[0].delta.content
+                if not isinstance(content, str) or not content:
+                    continue
+                received_content = True
+                yield content
+        except OpenAIError as error:
+            raise ModelError(f"Qwen request failed: {error}") from error
+
+        if not received_content:
+            raise ModelError("Qwen returned no content")
 
 
 def _prepare_messages(
