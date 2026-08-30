@@ -2,7 +2,7 @@
 
 from typing import Protocol
 
-from minimal_agent.models import Session
+from minimal_agent.models import Session, TodoItem
 
 
 class SessionStore(Protocol):
@@ -10,4 +10,26 @@ class SessionStore(Protocol):
         ...
 
     def save(self, session: Session) -> None:
+        ...
+
+
+class TodoStore(Protocol):
+    def add(
+        self,
+        user_id: str,
+        session_id: str,
+        content: str,
+        idempotency_key: str,
+    ) -> TodoItem:
+        ...
+
+    def list(self, user_id: str, session_id: str) -> list[TodoItem]:
+        ...
+
+    def complete(
+        self,
+        user_id: str,
+        session_id: str,
+        todo_id: str,
+    ) -> TodoItem:
         ...

@@ -7,11 +7,10 @@ htmlcov/
 dist/
 build/
 *.egg-info/
-agent.db
+*.db
 *.jsonl
 .env
 .DS_Store
 
 docs/*
 tests/*
-

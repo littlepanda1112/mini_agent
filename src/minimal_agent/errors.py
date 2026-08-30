@@ -29,5 +29,13 @@ class StorageError(AgentError):
     """Session state could not be loaded or persisted."""
 
 
+class ConcurrencyError(StorageError):
+    """Session state changed before a stale copy could be saved."""
+
+
+class LockTimeoutError(AgentError):
+    """The current session could not be acquired in time."""
+
+
 class MaxStepsExceeded(AgentError):
     """The runtime exhausted its step budget."""

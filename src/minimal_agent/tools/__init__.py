@@ -6,6 +6,7 @@ from dotenv import load_dotenv
 
 from minimal_agent.tools.base import ToolContext, ToolDefinition, ToolHandler
 from minimal_agent.tools.registry import ToolRegistry
+from minimal_agent.tools.todo import todo_definitions
 
 
 def create_default_registry(
@@ -50,4 +51,5 @@ __all__ = [
     "ToolRegistry",
     "create_api_registry",
     "create_default_registry",
+    "todo_definitions",
 ]

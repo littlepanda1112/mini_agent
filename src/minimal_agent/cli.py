@@ -2,22 +2,28 @@
 
 import argparse
 from collections.abc import Sequence
+from pathlib import Path
 import sys
 
 from minimal_agent.errors import AgentError
 from minimal_agent.llm import QwenLLM
 from minimal_agent.runtime import AgentRuntime
-from minimal_agent.storage import MemorySessionStore
-from minimal_agent.tools import create_default_registry
-from minimal_agent.tracing import MemoryTraceSink
+from minimal_agent.storage import SQLiteStore
+from minimal_agent.tools import create_default_registry, todo_definitions
+from minimal_agent.tracing import JsonlTraceSink
 
-
+# 将模型，记忆，工具等进行组装
 def create_runtime(*, max_steps: int = 8) -> AgentRuntime:
+    data_directory = Path("data")
+    store = SQLiteStore(data_directory / "minimal-agent.db")
+    registry = create_default_registry()
+    for definition in todo_definitions(store):
+        registry.register(definition)
     return AgentRuntime(
         llm=QwenLLM.from_env(),
-        tools=create_default_registry(),
-        sessions=MemorySessionStore(),
-        trace=MemoryTraceSink(),
+        tools=registry,
+        sessions=store,
+        trace=JsonlTraceSink(data_directory / "traces.jsonl"),
         max_steps=max_steps,
     )
 

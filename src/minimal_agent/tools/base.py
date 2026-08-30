@@ -14,6 +14,9 @@ class ToolContext:
     run_id: str
     step: int
 
+    def idempotency_key(self, tool_name: str) -> str:
+        return f"{self.run_id}:{self.step}:{tool_name}"
+
 """
     一个工具函数必须：
     接收两个参数：

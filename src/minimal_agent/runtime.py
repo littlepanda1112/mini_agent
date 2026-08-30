@@ -15,11 +15,13 @@ from minimal_agent.errors import (
     ToolUnavailableError,
 )
 from minimal_agent.llm import LLM, StreamingLLM
+from minimal_agent.locking import SessionLockManager
 from minimal_agent.models import (
     FinalAnswer,
     Message,
     ModelDecision,
     RunResult,
+    Session,
     ToolResult,
     TraceEvent,
 )
@@ -39,14 +41,18 @@ class AgentRuntime:
         sessions: SessionStore,
         trace: TraceSink,
         context: ContextManager | None = None,
+        locks: SessionLockManager | None = None,
         max_steps: int = 8,
+        lock_timeout: float | None = 30.0,
     ) -> None:
         self._llm = llm
         self._tools = tools
         self._sessions = sessions
         self._trace = trace
         self._context = context or ContextManager()
+        self._locks = locks or SessionLockManager()
         self._max_steps = max_steps
+        self._lock_timeout = lock_timeout
 
     def run(
         self,
@@ -61,19 +67,60 @@ class AgentRuntime:
 
         # 每次运行都会随机生成一个run_id以便trace
         run_id = str(uuid4())
-        step = 0
 
+        with self._locks.acquire(
+            user_id,
+            session_id,
+            timeout=self._lock_timeout,
+        ):
+            return self._run_locked(
+                run_id,
+                user_id,
+                session_id,
+                user_input,
+                on_answer_chunk,
+            )
+
+    def _run_locked(
+        self,
+        run_id: str,
+        user_id: str,
+        session_id: str,
+        user_input: str,
+        on_answer_chunk: Callable[[str], None] | None,
+    ) -> RunResult:
+        step = 0
         try:
-            # 加载session并保存用户信息
-            session = self._sessions.load_or_create(user_id, session_id)
-            session.messages.append(Message(role="user", content=user_input))
-            self._sessions.save(session)
             self._record(
                 run_id,
                 "run_started",
                 step=0,
                 user_id=user_id,
                 session_id=session_id,
+            )
+            session = self._sessions.load_or_create(user_id, session_id)
+            self._record(run_id, "session_loaded", step=0)
+            if self._context.compact_if_needed(session):
+                self._save_session(
+                    session,
+                    run_id,
+                    step=0,
+                    reason="context_compaction",
+                )
+                self._record(
+                    run_id,
+                    "context_compacted",
+                    step=0,
+                    summary_through_sequence=(
+                        session.summary_through_sequence
+                    ),
+                )
+            session.messages.append(Message(role="user", content=user_input))
+            self._save_session(
+                session,
+                run_id,
+                step=0,
+                reason="user_message",
             )
             print(f"\n>>> 用户输入\n{user_input}")
             
@@ -124,7 +171,12 @@ class AgentRuntime:
                     session.messages.append(
                         Message(role="assistant", content=decision.answer)
                     )
-                    self._sessions.save(session)
+                    self._save_session(
+                        session,
+                        run_id,
+                        step=step,
+                        reason="assistant_message",
+                    )
                     self._record(run_id, "run_finished", step=step)
                     return RunResult(
                         run_id=run_id,
@@ -136,6 +188,12 @@ class AgentRuntime:
                 print(
                     f"  -> 调用工具: [{decision.name}] 参数: "
                     f"{json.dumps(decision.arguments, ensure_ascii=False)}"
+                )
+                self._record(
+                    run_id,
+                    "tool_started",
+                    step=step,
+                    tool_name=decision.name,
                 )
                 tool_result, tool_error = self._execute_tool(
                     decision.name,
@@ -165,7 +223,6 @@ class AgentRuntime:
                         content=tool_result_json,
                     )
                 )
-                self._sessions.save(session)
 
                 if tool_result.ok:
                     self._record(
@@ -188,6 +245,13 @@ class AgentRuntime:
                         error_type=error_type,
                         error=tool_result.error,
                     )
+                self._save_session(
+                    session,
+                    run_id,
+                    step=step,
+                    reason="tool_message",
+                )
+                if not tool_result.ok:
                     if isinstance(tool_error, ToolUnavailableError):
                         tool_label = {
                             "search": "搜索",
@@ -204,7 +268,12 @@ class AgentRuntime:
                         session.messages.append(
                             Message(role="assistant", content=answer)
                         )
-                        self._sessions.save(session)
+                        self._save_session(
+                            session,
+                            run_id,
+                            step=step,
+                            reason="assistant_message",
+                        )
                         self._record(run_id, "run_finished", step=step)
                         return RunResult(
                             run_id=run_id,
@@ -270,6 +339,23 @@ class AgentRuntime:
             payload["tool_name"] = decision.name
         self._trace.record(
             TraceEvent(run_id=run_id, event="model_decision", payload=payload)
+        )
+
+    def _save_session(
+        self,
+        session: Session,
+        run_id: str,
+        *,
+        step: int,
+        reason: str,
+    ) -> None:
+        self._sessions.save(session)
+        self._record(
+            run_id,
+            "session_saved",
+            step=step,
+            reason=reason,
+            version=session.version,
         )
 
     def _record(self, run_id: str, event: str, **payload: object) -> None:
