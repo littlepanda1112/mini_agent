@@ -64,18 +64,23 @@ class ContextManager:
         self._system_prompt = system_prompt
 
     def compact_if_needed(self, session: Session) -> bool:
+        
+        # 1.先找没有被压缩的消息
         uncovered = self._uncovered_messages(session)
+        # 2.判断是否需要压缩
+        # 它估算当前上下文大小：
         estimated_chars = (
             len(self._system_prompt)
             + len(session.summary)
             + sum(len(message.content) for message in uncovered)
         )
+        # 如果未压缩消息超过20条，或者字符数超过16000就压缩
         if (
             len(uncovered) <= self._max_messages
             and estimated_chars <= self._max_context_chars
         ):
             return False
-
+        # 较早的消息总结summary
         candidates = uncovered[: -self._keep_recent_messages]
         if not candidates:
             return False
@@ -86,7 +91,8 @@ class ContextManager:
         ]
         if not candidates:
             return False
-
+        
+        # 把旧消息转成固定格式的摘要
         additions = [self._summarize(message) for message in candidates]
         existing = session.summary.strip()
         if existing:
